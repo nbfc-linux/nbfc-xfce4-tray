@@ -105,9 +105,16 @@ static GtkWidget* NBFC_Tray_CreatePopup(void)
   if (! fans)
     goto end;
 
-  window = gtk_window_new(GTK_WINDOW_POPUP);
-  gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
+  // Mirror the clock plugin's calendar popup: TOPLEVEL+UTILITY positions
+  // correctly on XFCE 4.18 (Mint), unlike an override-redirect POPUP window.
+  window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_UTILITY);
+  gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
   gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
+  gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window), TRUE);
+  gtk_window_set_skip_pager_hint(GTK_WINDOW(window), TRUE);
+  gtk_window_set_keep_above(GTK_WINDOW(window), TRUE);
+  gtk_window_stick(GTK_WINDOW(window));
 
   box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_container_set_border_width(GTK_CONTAINER(box), 10);
@@ -187,10 +194,10 @@ static gboolean NBFC_Tray_ButtonPress(GtkWidget* widget, GdkEventButton* event, 
       NULL
   );
 
-  // IMPORTANT:
-  // XFCE positions an invisible window.
-  // Show it afterwards.
-  xfce_panel_plugin_popup_window(NBFC_Tray_Plugin, GTK_WINDOW(NBFC_Tray_Popup), widget);
+  // xfce_panel_plugin_popup_window() is 4.19+ only; position_widget() works on 4.18 (Mint) too.
+  gint x, y;
+  xfce_panel_plugin_position_widget(NBFC_Tray_Plugin, NBFC_Tray_Popup, widget, &x, &y);
+  gtk_window_move(GTK_WINDOW(NBFC_Tray_Popup), x, y);
   gtk_widget_show_all(NBFC_Tray_Popup);
   gtk_widget_grab_focus(NBFC_Tray_Popup);
   return TRUE;
@@ -200,8 +207,13 @@ static GtkWidget* NBFC_Tray_GetIcon(void) {
   gint width, height;
   gtk_icon_size_lookup(GTK_ICON_SIZE_BUTTON, &width, &height);
 
+  GError* error = NULL;
   GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_size(
-      NBFC_TRAY_ICON_FILE, width, height, NULL);
+      NBFC_TRAY_ICON_FILE, width, height, &error);
+  if (! pixbuf) {
+    WARN("Failed to load icon %s: %s", NBFC_TRAY_ICON_FILE, error->message);
+    g_error_free(error);
+  }
 
   GtkWidget* image = gtk_image_new_from_pixbuf(pixbuf);
   g_object_unref(pixbuf);

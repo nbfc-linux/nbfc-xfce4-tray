@@ -2,7 +2,7 @@
 
 pkgname=nbfc-xfce4-tray-git
 _pkgname=nbfc-xfce4-tray
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="XFCE4 Panel Plugin for NBFC-Linux"
 arch=('i686' 'x86_64')

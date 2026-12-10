@@ -2,6 +2,7 @@
 #include "send.h"
 #include "nxjson.h"
 
+#include <locale.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -49,7 +50,10 @@ static int ReceiveJson(int socket, char** buf, const nx_json** out) {
     return -1;
   }
 
+  // strtod/strtoll inside nxjson follow LC_NUMERIC: parse floats in the C locale.
+  const char* const old_numeric = setlocale(LC_NUMERIC, "C");
   json = nx_json_parse_utf8(msg);
+  setlocale(LC_NUMERIC, old_numeric);
   if (! json) {
     free(msg);
     WARN("Received invalid JSON");
@@ -148,9 +152,12 @@ static int SetFanSpeed(const char* socket_path, int fan, float speed) {
       fan);
   }
   else {
+    // snprintf("%f") follows LC_NUMERIC: format the speed with a decimal point.
+    const char* const old_numeric = setlocale(LC_NUMERIC, "C");
     snprintf(in, sizeof(in),
       "{\"Command\":\"set-fan-speed\",\"Fan\":%d,\"Speed\":%f}\nEND",
       fan, speed);
+    setlocale(LC_NUMERIC, old_numeric);
   }
 
   if (! Send(sock, in, strlen(in))) {
