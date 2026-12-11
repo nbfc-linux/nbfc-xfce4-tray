@@ -41,9 +41,9 @@ jobs:
       - name: Update AUR repo
         run: |
           git clone aur@aur.archlinux.org:nbfc-xfce4-tray.git repo
-          chown -R builder:builder repo
           git config --global --add safe.directory '*'  # git as root on a builder-owned checkout trips 'dubious ownership'
           cp rendered-PKGBUILD repo/PKGBUILD
+          chown -R builder:builder repo  # after the cp: in a virgin repo the cp creates PKGBUILD root-owned
           cd repo
           sudo -u builder updpkgsums
           sudo -u builder makepkg --printsrcinfo > .SRCINFO
