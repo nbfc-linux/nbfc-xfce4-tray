@@ -18,10 +18,11 @@ static bool Send(int socket, const char* buffer, size_t length) {
 
     ssize_t ret = send(socket, buffer + total_sent, to_send, MSG_NOSIGNAL);
     if (ret < 0) {
-      if (errno != EINTR && errno != EAGAIN)
-        return false;
-      else
+      // EINTR: retry; EAGAIN/EWOULDBLOCK: SO_SNDTIMEO expired, give up.
+      if (errno == EINTR)
         continue;
+
+      return false;
     }
 
     total_sent += (size_t) ret;

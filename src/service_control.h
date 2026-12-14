@@ -3,6 +3,7 @@
 
 #include "nxjson.h"
 
-int Client_Communicate(const nx_json* in, char** buf, const nx_json** out);
+int ServiceStatus(const char* socket_path, const nx_json** out, char** buf);
+int SetFanSpeed(const char* socket_path, int fan, float speed);
 
 #endif

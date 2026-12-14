@@ -1,6 +1,7 @@
 #include "plugin.h"
 
 #include <stdint.h>
+#include <string.h>
 #include <libxfce4panel/xfce-panel-plugin.h>
 
 #include "config.h"
@@ -14,16 +15,26 @@ static XfcePanelPlugin* NBFC_Tray_Plugin;
 static GtkWidget*       NBFC_Tray_Popup;
 static struct FanData   NBFC_Tray_Fans[NBFC_TRAY_MAX_FANS];
 static char             NBFC_Tray_SocketPath[4096];
+static bool             NBFC_Tray_ToggleSuppressed;
+static GtkWidget*       NBFC_Tray_Image;
 
 static void Fan_SliderChanged(GtkRange* range, gpointer user_data) {
   const int   fan = (int) (uintptr_t) user_data;
   const float val = gtk_range_get_value(range);
 
   SetFanSpeed(NBFC_Tray_SocketPath, fan, val);
+
+  // Deactivating "Auto" emits "toggled", which would re-send the same speed
+  // via Fan_ToggleChanged. Suppress: the slider change is the only request.
+  NBFC_Tray_ToggleSuppressed = true;
   gtk_toggle_button_set_active(NBFC_Tray_Fans[fan].toggle, false);
+  NBFC_Tray_ToggleSuppressed = false;
 }
 
 static void Fan_ToggleChanged(GtkToggleButton* button, gpointer user_data) {
+  if (NBFC_Tray_ToggleSuppressed)
+    return;
+
   const int   fan    = (int) (uintptr_t) user_data;
   const bool  active = gtk_toggle_button_get_active(button);
   const float speed  = active ? -1.0f :
@@ -121,12 +132,21 @@ static GtkWidget* NBFC_Tray_CreatePopup(void)
 
   int fan_index = 0;
   for (const nx_json* fan = fans->val.children.first; fan; fan = fan->next) {
+    if (fan_index >= NBFC_TRAY_MAX_FANS) {
+      WARN("Daemon reports more than %d fans; ignoring the rest", NBFC_TRAY_MAX_FANS);
+      break;
+    }
+
     float speed = 100.0f;
     bool auto_mode = false;
 
     const nx_json* requested_speed_json = nx_json_get(fan, "RequestedSpeed");
-    if (requested_speed_json && requested_speed_json->type == NX_JSON_DOUBLE)
-      speed = requested_speed_json->val.dbl;
+    if (requested_speed_json &&
+        (requested_speed_json->type == NX_JSON_DOUBLE ||
+         requested_speed_json->type == NX_JSON_INTEGER))
+      speed = requested_speed_json->type == NX_JSON_INTEGER
+        ? requested_speed_json->val.i
+        : requested_speed_json->val.dbl;
 
     const nx_json* auto_mode_json = nx_json_get(fan, "AutoMode");
     if (auto_mode_json && auto_mode_json->type == NX_JSON_BOOL)
@@ -203,20 +223,42 @@ static gboolean NBFC_Tray_ButtonPress(GtkWidget* widget, GdkEventButton* event, 
   return TRUE;
 }
 
-static GtkWidget* NBFC_Tray_GetIcon(void) {
-  gint width, height;
-  gtk_icon_size_lookup(GTK_ICON_SIZE_BUTTON, &width, &height);
-
+static GdkPixbuf* NBFC_Tray_LoadIcon(gint size) {
   GError* error = NULL;
   GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_size(
-      NBFC_TRAY_ICON_FILE, width, height, &error);
+      NBFC_TRAY_ICON_FILE, size, size, &error);
   if (! pixbuf) {
-    WARN("Failed to load icon %s: %s", NBFC_TRAY_ICON_FILE, error->message);
-    g_error_free(error);
+    WARN("Failed to load icon %s: %s", NBFC_TRAY_ICON_FILE, error ? error->message : "unknown error");
+    if (error)
+      g_error_free(error);
   }
 
+  return pixbuf;
+}
+
+static gboolean NBFC_Tray_SizeChanged(XfcePanelPlugin* plugin, gint size, gpointer _data) {
+  GdkPixbuf* pixbuf = NBFC_Tray_LoadIcon(size);
+
+  gtk_image_set_from_pixbuf(GTK_IMAGE(NBFC_Tray_Image), pixbuf);
+  if (pixbuf)
+    g_object_unref(pixbuf);
+
+  return FALSE;
+}
+
+static GtkWidget* NBFC_Tray_GetIcon(void) {
+  gint width, height;
+  gint size = xfce_panel_plugin_get_size(NBFC_Tray_Plugin);
+
+  if (size <= 0) {
+    gtk_icon_size_lookup(GTK_ICON_SIZE_BUTTON, &width, &height);
+    size = width;
+  }
+
+  GdkPixbuf* pixbuf = NBFC_Tray_LoadIcon(size);
   GtkWidget* image = gtk_image_new_from_pixbuf(pixbuf);
-  g_object_unref(pixbuf);
+  if (pixbuf)
+    g_object_unref(pixbuf);
 
   return image;
 }
@@ -225,15 +267,22 @@ void NBFC_Tray_Construct(XfcePanelPlugin* plugin)
 {
   NBFC_Tray_Plugin     = plugin;
   GtkWidget* event_box = gtk_event_box_new();
-  GtkWidget* image     = NBFC_Tray_GetIcon();
+  NBFC_Tray_Image      = NBFC_Tray_GetIcon();
 
-  gtk_container_add(GTK_CONTAINER(event_box), image);
+  gtk_container_add(GTK_CONTAINER(event_box), NBFC_Tray_Image);
   gtk_container_add(GTK_CONTAINER(plugin), event_box);
 
   g_signal_connect(
       event_box,
       "button-press-event",
       G_CALLBACK(NBFC_Tray_ButtonPress),
+      NULL
+  );
+
+  g_signal_connect(
+      plugin,
+      "size-changed",
+      G_CALLBACK(NBFC_Tray_SizeChanged),
       NULL
   );
 
