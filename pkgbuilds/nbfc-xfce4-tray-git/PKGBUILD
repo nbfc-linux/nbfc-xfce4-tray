@@ -2,21 +2,23 @@
 
 pkgname=nbfc-xfce4-tray-git
 _pkgname=nbfc-xfce4-tray
-pkgver=0.2.0
+pkgver=0
 pkgrel=1
 pkgdesc="XFCE4 Panel Plugin for NBFC-Linux"
 arch=('i686' 'x86_64')
 url="https://github.com/nbfc-linux/nbfc-xfce4-tray"
 makedepends=('git' 'meson' 'xfce4-panel')
 depends=('xfce4-panel')
-license=('GPL-3.0-only')
+license=('GPL-3.0-or-later')
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
 source=("${_pkgname}::git+${url}.git")
 sha256sums=('SKIP')
 
 pkgver() {
 	cd "${srcdir}/${_pkgname}"
 
-  sh get_version.sh
+  ./get_version.sh
 }
 
 build() {
