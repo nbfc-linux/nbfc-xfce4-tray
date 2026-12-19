@@ -8,10 +8,16 @@ import subprocess
 
 parser = argparse.ArgumentParser()
 
-parser.add_argument('--dir', default='/tmp',
-    help='Directory for podman')
+parser.add_argument('--podman-root',
+    help='Podman storage root directory (podman --root)')
 
-parser.add_argument('--package-dir', default='/tmp/packages',
+parser.add_argument('--podman-run-root',
+    help='Podman run root directory (podman --runroot)')
+
+parser.add_argument('--cache-dir',
+    help='Directory for the package manager cache')
+
+parser.add_argument('--package-dir', required=True,
     help='Directory where packages will be stored')
 
 parser.add_argument('--tag', required=True,
@@ -36,9 +42,17 @@ def run(*args):
     if result.returncode != 0:
         raise Exception('Command `%s` failed' % ' '.join(args))
 
-run('./build.py',
-    '--dir', OPTS.dir,
-    '--package-dir', OPTS.package_dir)
+# Only forward the optional arguments when they were given, so build.py and
+# podman fall back to their own defaults otherwise.
+build_args = ['./build.py', 'build.yaml', '--package-dir', OPTS.package_dir]
+if OPTS.podman_root is not None:
+    build_args += ['--podman-root', OPTS.podman_root]
+if OPTS.podman_run_root is not None:
+    build_args += ['--podman-run-root', OPTS.podman_run_root]
+if OPTS.cache_dir is not None:
+    build_args += ['--cache-dir', OPTS.cache_dir]
+
+run(*build_args)
 
 files = sorted(glob.glob('%s/*' % OPTS.package_dir))
 

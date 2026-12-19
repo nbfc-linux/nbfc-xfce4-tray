@@ -2,12 +2,15 @@
 
 set -e
 
-grep -i "arch linux" /etc/os-release || {
-  echo "Not on Arch Linux";
-  exit 1
-}
+osr=/etc/os-release; [ -r "$osr" ] || osr=/usr/lib/os-release
+[ -r "$osr" ] || { echo "Unsupported OS"; exit 1; }
+. "$osr"
+case " ${ID:-} ${ID_LIKE:-} " in
+  *arch*) ;;
+  *) echo "Not on arch"; exit 1 ;;
+esac
 
-SCRIPT_DIR="$(realpath "$(dirname "$0")")"
+# makepkg and git run as nobody and need an accessible cwd -> work in /tmp
 
 cd /tmp
 
@@ -27,10 +30,11 @@ cd nbfc-xfce4-tray/pkgbuilds/nbfc-xfce4-tray-git
 
 runuser -u nobody -- makepkg -d
 
-PACKAGE=$(ls | grep pkg.tar.zst | grep -v debug)
+PKG=$(ls | grep pkg.tar.zst | grep -v debug)
 
-mkdir -p "$SCRIPT_DIR/nbfc-xfce4-tray"
+OUT_DIR="/root/$(basename "$0" .sh)/packages"
+mkdir -p "$OUT_DIR"
 
-cp "$PACKAGE" "$SCRIPT_DIR/nbfc-xfce4-tray"
+cp "$PKG" "$OUT_DIR"/
 
-pacman -U --noconfirm "$PACKAGE"
+pacman -U --noconfirm "$OUT_DIR/$PKG"
