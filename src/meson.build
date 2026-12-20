@@ -19,6 +19,8 @@ shared_module(
 
     [
         'plugin.c',
+        'nbfc.c',
+        'nxjson.c',
     ],
 
     dependencies: [
