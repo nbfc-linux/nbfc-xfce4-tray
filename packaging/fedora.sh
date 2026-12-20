@@ -2,6 +2,8 @@
 
 set -e
 
+cd "$(dirname "$0")"
+
 osr=/etc/os-release; [ -r "$osr" ] || osr=/usr/lib/os-release
 [ -r "$osr" ] || { echo "Unsupported OS"; exit 1; }
 . "$osr"
@@ -63,15 +65,18 @@ XFCE4 Panel Plugin for NBFC-Linux
 
 %install
 DESTDIR=%{buildroot} meson install -C @BUILDDIR@
-find %{buildroot} -type f | while IFS= read -r f; do
-  if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then strip --strip-unneeded "$f"; fi
-done
+# fix: rpmlint W: no-documentation -- ship the upstream LICENSE as package
+# documentation so the RPM carries a documentation file (parity with the .deb).
+install -Dm644 @SRCDIR@/LICENSE %{buildroot}%{_defaultdocdir}/%{name}/LICENSE
+# fix: rpmlint W: unstripped-binary-or-object -- strip ELF binaries; strip refuses non-ELF files on its own.
+find %{buildroot} -type f -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 
 %files
 %{_libdir}/xfce4/panel/plugins/libnbfc.so
 /usr/share/nbfc-xfce4-tray/tray.ico
 /usr/share/xfce4/panel/plugins/nbfc-xfce4-tray.desktop
+%{_defaultdocdir}/%{name}/LICENSE
 
 %clean
 EOF
@@ -79,6 +84,7 @@ EOF
 sed -i \
   -e "s|@VERSION@|$VERSION|g" \
   -e "s|@BUILDDIR@|$BUILDDIR|g" \
+  -e "s|@SRCDIR@|$PWD|g" \
   "$RPM_TOPDIR/SPECS/nbfc-xfce4-tray.spec"
 
 cat >> "$RPM_TOPDIR/SPECS/nbfc-xfce4-tray.spec" <<EOF
@@ -94,4 +100,6 @@ rpmbuild --define "_topdir $RPM_TOPDIR" -bb "$RPM_TOPDIR/SPECS/nbfc-xfce4-tray.s
 
 cp "$RPM_TOPDIR"/RPMS/*/*.rpm "$OUT_DIR"/
 
-dnf install -y "$OUT_DIR"/nbfc-xfce4-tray-*.rpm
+dnf install -y --setopt=tsflags= "$OUT_DIR"/nbfc-xfce4-tray-*.rpm
+
+test -f /usr/share/xfce4/panel/plugins/nbfc-xfce4-tray.desktop

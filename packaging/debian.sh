@@ -1,6 +1,9 @@
 #!/bin/bash
 
 set -e
+export DEBIAN_FRONTEND=noninteractive
+
+cd "$(dirname "$0")"
 
 osr=/etc/os-release; [ -r "$osr" ] || osr=/usr/lib/os-release
 [ -r "$osr" ] || { echo "Unsupported OS"; exit 1; }
@@ -44,12 +47,14 @@ meson setup build --prefix=/usr
 meson compile -C build
 DESTDIR="$DEST_DIR" meson install -C build
 
-find $DEST_DIR -type f | while IFS= read -r f; do
-  if [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; then strip --strip-unneeded "$f"; fi
-done
+# fix: lintian E: unstripped-binary-or-object -- strip ELF binaries; strip refuses non-ELF files on its own.
+find "$DEST_DIR" -type f -exec strip --strip-unneeded {} + 2>/dev/null || true
 
 ARCH=$(dpkg --print-architecture)
 
+# fix: lintian E: extended-description-is-empty -- Debian Policy 3.4 requires
+# an extended description (a blank-ish continuation after the synopsis line),
+# not just a one-line Description field.
 cat > "$DEST_DIR/DEBIAN/control" <<'EOF'
 Package: nbfc-xfce4-tray
 Version: @VERSION@
@@ -61,6 +66,8 @@ Section: xfce
 Priority: optional
 Homepage: https://github.com/nbfc-linux/nbfc-xfce4-tray
 Description: XFCE4 Panel Plugin for NBFC-Linux
+ This package provides an XFCE4 panel plugin that monitors and controls
+ notebook fan speeds through the nbfc-linux daemon.
 EOF
 
 INSTALLED_SIZE=$(find "$DEST_DIR" -type f -not -path "$DEST_DIR/DEBIAN/*" -printf '%s\n' | awk '{s+=$1} END {printf "%d\n", s/1024}')
@@ -103,3 +110,5 @@ PKG="$OUT_DIR/nbfc-xfce4-tray_${VERSION}_${ARCH}.deb"
 dpkg-deb --build --root-owner-group -Zgzip "$DEST_DIR" "$PKG"
 
 apt install -y "$PKG"
+
+test -f /usr/share/xfce4/panel/plugins/nbfc-xfce4-tray.desktop

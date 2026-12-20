@@ -8,7 +8,11 @@ arch=('i686' 'x86_64')
 url="https://github.com/nbfc-linux/nbfc-xfce4-tray"
 license=('GPL-3.0-or-later')
 makedepends=('meson' 'xfce4-panel')
-depends=('xfce4-panel')
+# fix: namcap E: "Dependency glib2/glibc detected and not included" -- the
+# plugin links libgtk-3/libgdk-3/libgdk_pixbuf (gtk3, gdk-pixbuf2),
+# libglib/libgobject (glib2) and libc (glibc) directly, so declare them,
+# not just xfce4-panel.
+depends=('xfce4-panel' 'gtk3' 'gdk-pixbuf2' 'glib2' 'glibc')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/nbfc-linux/nbfc-xfce4-tray/archive/refs/tags/${pkgver}.tar.gz")
 sha256sums=('%SHA256%')
 
