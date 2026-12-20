@@ -22,11 +22,17 @@ zypper -n install --no-recommends \
   xfce4-panel-devel \
   rpm-build
 
-rm -rf nbfc-xfce4-tray
+# With an argument, build that source tree instead of cloning from GitHub.
+if [ $# -ge 1 ]; then
+  [ -d "$1" ] || { echo "Not a directory: $1"; exit 1; }
+  SRC="$1"
+else
+  rm -rf nbfc-xfce4-tray
+  git clone https://github.com/nbfc-linux/nbfc-xfce4-tray
+  SRC=nbfc-xfce4-tray
+fi
 
-git clone https://github.com/nbfc-linux/nbfc-xfce4-tray
-
-cd nbfc-xfce4-tray
+cd "$SRC"
 
 VERSION=$(./get_version.sh)
 

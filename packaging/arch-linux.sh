@@ -22,11 +22,22 @@ pacman -S --noconfirm --needed \
   meson \
   xfce4-panel
 
-rm -rf nbfc-xfce4-tray
+# With an argument, build that source tree instead of cloning from GitHub.
+if [ $# -ge 1 ]; then
+  [ -d "$1" ] || { echo "Not a directory: $1"; exit 1; }
+  SRC="$1"
+  # makepkg runs as nobody and fetches the PKGBUILD's git+ source itself, so
+  # hand it the local tree via git+file:// and let nobody own it. Note that
+  # git only sees the tree's committed HEAD, not uncommitted changes.
+  chown -R nobody "$SRC"
+  sed -i "s|git+\${url}\.git|git+file://$SRC|" "$SRC/pkgbuilds/nbfc-xfce4-tray-git/PKGBUILD"
+else
+  rm -rf nbfc-xfce4-tray
+  runuser -u nobody -- git clone https://github.com/nbfc-linux/nbfc-xfce4-tray
+  SRC=nbfc-xfce4-tray
+fi
 
-runuser -u nobody -- git clone https://github.com/nbfc-linux/nbfc-xfce4-tray
-
-cd nbfc-xfce4-tray/pkgbuilds/nbfc-xfce4-tray-git
+cd "$SRC/pkgbuilds/nbfc-xfce4-tray-git"
 
 runuser -u nobody -- makepkg -d
 
