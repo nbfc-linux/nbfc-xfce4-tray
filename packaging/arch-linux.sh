@@ -1,16 +1,112 @@
-#!/bin/bash
+#!/bin/sh
 
 set -e
 
-cd "$(dirname "$0")"
+PROJECT=nbfc-xfce4-tray
+FAMILY=arch-linux
+REPO=https://github.com/nbfc-linux/nbfc-xfce4-tray
 
-osr=/etc/os-release; [ -r "$osr" ] || osr=/usr/lib/os-release
-[ -r "$osr" ] || { echo "Unsupported OS"; exit 1; }
-. "$osr"
-case " ${ID:-} ${ID_LIKE:-} " in
-  *arch*) ;;
-  *) echo "Not on arch"; exit 1 ;;
+die() {
+  echo "$0: $1" >&2
+  exit 1
+}
+
+usage() {
+  cat <<EOF
+Usage: $0 [OPTION]...
+
+Builds the $PROJECT package for the $FAMILY family.
+
+Options:
+  --source <DIR>       Build the source tree in <DIR> instead of cloning
+                       $REPO. The tree is copied into the build directory;
+                       the original is never modified.
+  --package-dir <DIR>  Copy the built package to <DIR>
+                       (default: current working directory).
+  --no-os-check        Build even when the OS is not of the $FAMILY family.
+  --install            Install the built package after building.
+  --test               Test the installed package (requires --install).
+  --help               Show this help and exit.
+EOF
+}
+
+SOURCE=
+PACKAGE_DIR=$(pwd)
+OS_CHECK=yes
+INSTALL=
+TEST=
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --help)
+      usage
+      exit 0
+      ;;
+    --source=*)
+      SOURCE=${1#--source=}
+      ;;
+    --source)
+      [ $# -ge 2 ] || die "--source needs a value"
+      SOURCE=$2
+      shift
+      ;;
+    --package-dir=*)
+      PACKAGE_DIR=${1#--package-dir=}
+      ;;
+    --package-dir)
+      [ $# -ge 2 ] || die "--package-dir needs a value"
+      PACKAGE_DIR=$2
+      shift
+      ;;
+    --no-os-check)
+      OS_CHECK=no
+      ;;
+    --install)
+      INSTALL=yes
+      ;;
+    --test)
+      TEST=yes
+      ;;
+    *)
+      die "unknown option: $1 (see --help)"
+      ;;
+  esac
+  shift
+done
+
+if [ -n "$TEST" ] && [ -z "$INSTALL" ]; then
+  die "--test requires --install"
+fi
+
+# A relative --package-dir must resolve against the caller's cwd; the script
+# cd's into the build directory before delivering, so normalize here.
+case "$PACKAGE_DIR" in
+  /*) ;;
+  *) PACKAGE_DIR="$(pwd)/$PACKAGE_DIR" ;;
 esac
+
+if [ "$(id -u)" -ne 0 ]; then
+  die "must run as root"
+fi
+
+if [ "$OS_CHECK" = yes ]; then
+  osr=/etc/os-release
+  [ -r "$osr" ] || osr=/usr/lib/os-release
+  [ -r "$osr" ] || die "cannot read os-release; use --no-os-check"
+  . "$osr"
+  case " ${ID:-} ${ID_LIKE:-} " in
+    *arch*) ;;
+    *) die "not an arch-family system; use --no-os-check" ;;
+  esac
+fi
+
+BUILD_DIR="${TMPDIR:-/tmp}/${PROJECT}.${FAMILY}.build"
+rm -rf "$BUILD_DIR"
+mkdir -p "$BUILD_DIR"
+
+SRC="$BUILD_DIR/src"
+
+
 
 # makepkg and git run as nobody and need an accessible cwd -> work in /tmp
 
@@ -24,19 +120,20 @@ pacman -S --noconfirm --needed \
   meson \
   xfce4-panel
 
-# With an argument, build that source tree instead of cloning from GitHub.
-if [ $# -ge 1 ]; then
-  [ -d "$1" ] || { echo "Not a directory: $1"; exit 1; }
-  SRC="$1"
+# Source tree: --source copies it into the build directory (the original is
+# never modified); without --source the project is cloned from GitHub.
+if [ -n "$SOURCE" ]; then
+  [ -d "$SOURCE" ] || die "not a directory: $SOURCE"
+  cp -a "$SOURCE" "${SRC}"
   # makepkg runs as nobody and fetches the PKGBUILD's git+ source itself, so
   # hand it the local tree via git+file:// and let nobody own it. Note that
   # git only sees the tree's committed HEAD, not uncommitted changes.
-  chown -R nobody "$SRC"
-  sed -i "s|git+\${url}\.git|git+file://$SRC|" "$SRC/pkgbuilds/nbfc-xfce4-tray-git/PKGBUILD"
+  chown -R nobody "${SRC}"
+  sed -i "s|git+\${url}\.git|git+file://${SRC}|" "${SRC}/pkgbuilds/nbfc-xfce4-tray-git/PKGBUILD"
 else
-  rm -rf nbfc-xfce4-tray
-  runuser -u nobody -- git clone https://github.com/nbfc-linux/nbfc-xfce4-tray
-  SRC=nbfc-xfce4-tray
+  rm -rf "${SRC}"
+  git clone "$REPO" "${SRC}"
+  chown -R nobody "${SRC}"
 fi
 
 cd "$SRC/pkgbuilds/nbfc-xfce4-tray-git"
@@ -45,11 +142,14 @@ runuser -u nobody -- makepkg -d
 
 PKG=$(ls | grep pkg.tar.zst | grep -v debug)
 
-OUT_DIR="/root/$(basename "$0" .sh)/packages"
-mkdir -p "$OUT_DIR"
+mkdir -p "$PACKAGE_DIR"
+rm -f "$PACKAGE_DIR"/nbfc-xfce4-tray-git-*.pkg.tar.zst
 
-cp "$PKG" "$OUT_DIR"/
+cp "$PKG" "$PACKAGE_DIR"/
 
-pacman -U --noconfirm "$OUT_DIR/$PKG"
-
-test -f /usr/share/xfce4/panel/plugins/nbfc-xfce4-tray.desktop
+if [ -n "$INSTALL" ]; then
+  pacman -U --noconfirm "$PACKAGE_DIR/$PKG"
+fi
+if [ -n "$TEST" ]; then
+  test -f /usr/share/xfce4/panel/plugins/nbfc-xfce4-tray.desktop
+fi
