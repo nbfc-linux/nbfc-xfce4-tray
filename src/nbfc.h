@@ -38,8 +38,11 @@ struct NBFC_ServiceInfo {
 
 // Not thread-safe: serialize concurrent callers externally.
 
-// fan: 0-based; speed: 0-100; -1 selects auto mode; error may be NULL
-int NBFC_SetFanSpeed(int fan, float speed, struct NBFC_Error* error);
+// fan: 0-based; speed: 0-100; -1 selects auto mode; error may be NULL.
+// check: read and verify the daemon's reply. false skips that: marginally
+// faster (fire and forget), but daemon-side errors (e.g. unknown fan or
+// invalid speed) then go unreported.
+int NBFC_SetFanSpeed(int fan, float speed, bool check, struct NBFC_Error* error);
 
 // info must not be NULL; on success name/selected_config_id point into
 // info->buffer, which stays valid until NBFC_FreeServiceStatus().

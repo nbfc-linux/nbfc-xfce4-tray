@@ -135,9 +135,11 @@ static int NBFC_ReceiveJson(int socket, char** buf, const nx_json** out, struct 
   }
 
   // strtod/strtoll inside nxjson follow LC_NUMERIC: parse floats in the C locale.
-  const char* const old_numeric = setlocale(LC_NUMERIC, "C");
+  char old_locale[1024];
+  snprintf(old_locale, sizeof(old_locale), "%s", setlocale(LC_NUMERIC, NULL));
+  setlocale(LC_NUMERIC, "C");
   json = nx_json_parse_utf8(msg);
-  setlocale(LC_NUMERIC, old_numeric);
+  setlocale(LC_NUMERIC, old_locale);
   if (! json) {
     free(msg);
     NBFC_SetError(error, 0, "Received invalid JSON");
@@ -239,7 +241,7 @@ static void NBFC_Fan_Info_FromJson(struct NBFC_FanInfo* fan, const nx_json* json
   fan->speed_steps = (int) steps;
 }
 
-int NBFC_SetFanSpeed(int fan, float speed, struct NBFC_Error* error) {
+int NBFC_SetFanSpeed(int fan, float speed, bool check, struct NBFC_Error* error) {
   int e = -1;
   char in[128];
   char* buf = NULL;
@@ -262,11 +264,13 @@ int NBFC_SetFanSpeed(int fan, float speed, struct NBFC_Error* error) {
   }
   else {
     // snprintf("%f") follows LC_NUMERIC: format the speed with a decimal point.
-    const char* const old_numeric = setlocale(LC_NUMERIC, "C");
+    char old_locale[1024];
+    snprintf(old_locale, sizeof(old_locale), "%s", setlocale(LC_NUMERIC, NULL));
+    setlocale(LC_NUMERIC, "C");
     snprintf(in, sizeof(in),
       "{\"Command\":\"set-fan-speed\",\"Fan\":%d,\"Speed\":%f}\nEND",
       fan, (double) speed);
-    setlocale(LC_NUMERIC, old_numeric);
+    setlocale(LC_NUMERIC, old_locale);
   }
 
   if (! NBFC_Send(sock, in, strlen(in))) {
@@ -274,11 +278,13 @@ int NBFC_SetFanSpeed(int fan, float speed, struct NBFC_Error* error) {
     goto end;
   }
 
-  if (NBFC_ReceiveJson(sock, &buf, &response, error) != 0)
-    goto end;
+  if (check) {
+    if (NBFC_ReceiveJson(sock, &buf, &response, error) != 0)
+      goto end;
 
-  if (NBFC_CheckResponse(response, error) != 0)
-    goto end;
+    if (NBFC_CheckResponse(response, error) != 0)
+      goto end;
+  }
 
   e = 0;
 

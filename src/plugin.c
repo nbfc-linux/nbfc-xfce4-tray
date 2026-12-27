@@ -21,7 +21,7 @@ static void Fan_SliderChanged(GtkRange* range, gpointer user_data) {
   const int   fan = (int) (uintptr_t) user_data;
   const float val = gtk_range_get_value(range);
 
-  NBFC_SetFanSpeed(fan, val, NULL);
+  NBFC_SetFanSpeed(fan, val, false, NULL);
 
   // Deactivating "Auto" emits "toggled", which would re-send the same speed
   // via Fan_ToggleChanged. Suppress: the slider change is the only request.
@@ -39,7 +39,7 @@ static void Fan_ToggleChanged(GtkToggleButton* button, gpointer user_data) {
   const float speed  = active ? -1.0f :
     gtk_range_get_value(GTK_RANGE(NBFC_Tray_Fans[fan].slider));
 
-  NBFC_SetFanSpeed(fan, speed, NULL);
+  NBFC_SetFanSpeed(fan, speed, false, NULL);
 }
 
 static GtkWidget* Fan_CreateControls(int fan_index, float speed, bool auto_mode)
