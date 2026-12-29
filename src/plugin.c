@@ -1,6 +1,7 @@
 #include "plugin.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <libxfce4panel/xfce-panel-plugin.h>
 
@@ -10,6 +11,10 @@
 
 #define NBFC_TRAY_MAX_FANS   256
 #define NBFC_TRAY_ICON_FILE  DATA_DIR "/tray.ico"
+// Fan-speed slider: integer percentages only, never fractional values.
+#define NBFC_TRAY_SPEED_MIN  0
+#define NBFC_TRAY_SPEED_MAX  100
+#define NBFC_TRAY_SPEED_STEP 1
 
 static XfcePanelPlugin* NBFC_Tray_Plugin;
 static GtkWidget*       NBFC_Tray_Popup;
@@ -17,9 +22,35 @@ static struct FanData   NBFC_Tray_Fans[NBFC_TRAY_MAX_FANS];
 static bool             NBFC_Tray_ToggleSuppressed;
 static GtkWidget*       NBFC_Tray_Image;
 
+// The slider is an integer scale (step 1, range 0..100), but values can
+// arrive fractional: the daemon's RequestedSpeed is a JSON number, and
+// gtk_range_set_value() clamps without snapping to the step. Round and
+// clamp to an integer so only whole percentages ever reach the daemon.
+// !(speed > MIN) also catches NaN. The auto sentinel (-1.0f) never passes
+// through here; it is handled by the caller.
+static float Fan_IntegerSpeed(float speed) {
+  if (!(speed > (float) NBFC_TRAY_SPEED_MIN))
+    return (float) NBFC_TRAY_SPEED_MIN;
+  if (speed > (float) NBFC_TRAY_SPEED_MAX)
+    return (float) NBFC_TRAY_SPEED_MAX;
+  return (float) (int) (speed + 0.5f);
+}
+
+static void Fan_CapUtf8(char* s, gsize max_chars) {
+  char* p = s;
+  gsize count = 0;
+  while (*p != '\0' && count < max_chars) {
+    ++p;
+    while (((unsigned char) *p & 0xC0) == 0x80)
+      ++p;
+    ++count;
+  }
+  *p = '\0';
+}
+
 static void Fan_SliderChanged(GtkRange* range, gpointer user_data) {
-  const int   fan = (int) (uintptr_t) user_data;
-  const float val = gtk_range_get_value(range);
+  const int fan = (int) (uintptr_t) user_data;
+  const float val = Fan_IntegerSpeed(gtk_range_get_value(range));
 
   NBFC_SetFanSpeed(fan, val, false, NULL);
 
@@ -36,30 +67,50 @@ static void Fan_ToggleChanged(GtkToggleButton* button, gpointer user_data) {
 
   const int   fan    = (int) (uintptr_t) user_data;
   const bool  active = gtk_toggle_button_get_active(button);
+  // -1.0f is the daemon's auto sentinel (nbfc.c sends "Speed":"auto");
+  // keep it untouched. The slider branch must yield an integer 0..100.
   const float speed  = active ? -1.0f :
-    gtk_range_get_value(GTK_RANGE(NBFC_Tray_Fans[fan].slider));
+    Fan_IntegerSpeed(gtk_range_get_value(GTK_RANGE(NBFC_Tray_Fans[fan].slider)));
 
   NBFC_SetFanSpeed(fan, speed, false, NULL);
 }
 
-static GtkWidget* Fan_CreateControls(int fan_index, float speed, bool auto_mode)
+static GtkWidget* Fan_CreateControls(int fan_index, const struct NBFC_FanInfo* fan)
 {
   GtkWidget* box;
+  GtkWidget* name_label;
+  GtkWidget* value_label;
   GtkWidget* slider;
   GtkWidget* check;
   const gpointer user_data = (gpointer) (uintptr_t) fan_index;
+  char text[128];
 
   box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
 
-  slider = gtk_scale_new_with_range(GTK_ORIENTATION_VERTICAL, 0, 100, 1);
-  gtk_range_set_value(GTK_RANGE(slider), speed);
+  snprintf(text, sizeof(text), "#%d %s", fan_index, fan->name ? fan->name : "");
+  Fan_CapUtf8(text, 20);
+  name_label = gtk_label_new(text);
+
+  snprintf(text, sizeof(text), "%d%% / %.2f °C",
+      (int) Fan_IntegerSpeed((float) fan->current_speed), fan->temperature);
+  value_label = gtk_label_new(text);
+
+  // Integer scale: range 0..100, step 1, never fractional values.
+  slider = gtk_scale_new_with_range(
+      GTK_ORIENTATION_VERTICAL,
+      NBFC_TRAY_SPEED_MIN, NBFC_TRAY_SPEED_MAX, NBFC_TRAY_SPEED_STEP);
+  // The daemon's RequestedSpeed may be fractional; the adjustment does not
+  // snap to the step, so round before setting the initial value.
+  gtk_range_set_value(GTK_RANGE(slider), Fan_IntegerSpeed((float) fan->requested_speed));
   gtk_scale_set_draw_value(GTK_SCALE(slider), TRUE);
   gtk_scale_set_value_pos(GTK_SCALE(slider), GTK_POS_TOP);
   gtk_widget_set_size_request(slider, 80, 200);
 
   check = gtk_check_button_new_with_label("Auto");
-  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), auto_mode);
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fan->auto_mode);
 
+  gtk_box_pack_start(GTK_BOX(box), name_label, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(box), value_label, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(box), slider, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
@@ -83,19 +134,11 @@ static GtkWidget* Fan_CreateControls(int fan_index, float speed, bool auto_mode)
   return box;
 }
 
-static GtkWidget* NBFC_Tray_CreatePopup(void)
+static GtkWidget* NBFC_Tray_CreatePopupWindow(void)
 {
-  GtkWidget* box;
-  GtkWidget* window = NULL;
-  struct NBFC_ServiceInfo info;
-  struct NBFC_Error error;
-
-  if (NBFC_GetServiceStatus(&info, &error) != 0)
-    return NULL;
-
   // Mirror the clock plugin's calendar popup: TOPLEVEL+UTILITY positions
   // correctly on XFCE 4.18 (Mint), unlike an override-redirect POPUP window.
-  window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  GtkWidget* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_UTILITY);
   gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
   gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
@@ -103,9 +146,42 @@ static GtkWidget* NBFC_Tray_CreatePopup(void)
   gtk_window_set_skip_pager_hint(GTK_WINDOW(window), TRUE);
   gtk_window_set_keep_above(GTK_WINDOW(window), TRUE);
   gtk_window_stick(GTK_WINDOW(window));
+  return window;
+}
 
-  box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-  gtk_container_set_border_width(GTK_CONTAINER(box), 10);
+static GtkWidget* NBFC_Tray_CreateMessagePopup(const char* message)
+{
+  GtkWidget* window = NBFC_Tray_CreatePopupWindow();
+  GtkWidget* label = gtk_label_new(message);
+  gtk_container_add(GTK_CONTAINER(window), label);
+  return window;
+}
+
+static GtkWidget* NBFC_Tray_CreatePopup(void)
+{
+  GtkWidget* window;
+  GtkWidget* outer;
+  GtkWidget* fans_box;
+  GtkWidget* notice;
+  struct NBFC_ServiceInfo info;
+  struct NBFC_Error error;
+
+  if (NBFC_GetServiceStatus(&info, &error) != 0) {
+    WARN("Cannot get status: %s", error.message);
+    return NBFC_Tray_CreateMessagePopup("NBFC-Linux not running");
+  }
+
+  window = NBFC_Tray_CreatePopupWindow();
+
+  outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_container_set_border_width(GTK_CONTAINER(outer), 10);
+
+  if (info.read_only) {
+    notice = gtk_label_new("Service is read-only");
+    gtk_box_pack_start(GTK_BOX(outer), notice, FALSE, FALSE, 0);
+  }
+
+  fans_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 
   int fan_index = 0;
   for (int i = 0; i < info.fan_count; i++) {
@@ -115,19 +191,16 @@ static GtkWidget* NBFC_Tray_CreatePopup(void)
     }
 
     gtk_box_pack_start(
-        GTK_BOX(box),
-        Fan_CreateControls(
-            fan_index,
-            (float) info.fans[i].requested_speed,
-            info.fans[i].auto_mode
-        ),
+        GTK_BOX(fans_box),
+        Fan_CreateControls(fan_index, &info.fans[i]),
         TRUE, TRUE, 0
     );
 
     ++fan_index;
   }
 
-  gtk_container_add(GTK_CONTAINER(window), box);
+  gtk_box_pack_start(GTK_BOX(outer), fans_box, TRUE, TRUE, 0);
+  gtk_container_add(GTK_CONTAINER(window), outer);
 
   NBFC_FreeServiceStatus(&info);
   return window;
@@ -149,7 +222,7 @@ static void NBFC_Tray_PopupDestroyed(GtkWidget* widget, gpointer _data) {
 
 static gboolean NBFC_Tray_ButtonPress(GtkWidget* widget, GdkEventButton* event, gpointer _data)
 {
-  if (event->button != 1)
+  if (event->button != 1 && event->button != 3)
     return FALSE;
 
   // Close the popup if it's open
@@ -254,14 +327,18 @@ void NBFC_Tray_Construct(XfcePanelPlugin* plugin)
 }
 
 /*
- * Module entry point for xfce4-panel >= 4.20 (GTypeModule-based API).
- * Panels <= 4.18 dlopen the legacy xfce_panel_module_construct entry
- * generated by XFCE_PANEL_PLUGIN_REGISTER() below; 4.20+ dlopen
- * xfce_panel_module_init(). Exporting both keeps one binary working
- * across both API generations.
+ * Module entry point (GTypeModule-based API). All supported panel
+ * loaders (4.18 and 4.20, in-process and wrapper) resolve
+ * xfce_panel_module_init() first and only fall back to the legacy
+ * xfce_panel_module_construct entry generated by
+ * XFCE_PANEL_PLUGIN_REGISTER() below; exporting both keeps one binary
+ * loadable by any loader generation.
  */
 static void NBFC_Tray_Realize (GtkWidget *widget, gpointer data)
 {
+  g_signal_handlers_disconnect_by_func (widget,
+                                        G_CALLBACK (NBFC_Tray_Realize),
+                                        NULL);
   NBFC_Tray_Construct (XFCE_PANEL_PLUGIN (widget));
 }
 
